@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from io import BytesIO
 import math
 import shutil
 import subprocess
@@ -84,10 +85,17 @@ def build_docx(images: list[Path], output: Path) -> None:
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
             paragraph = cell.paragraphs[0]
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            source = str(path)
             with Image.open(path) as image:
+                if image.width > image.height:
+                    # Bake the clockwise rotation into the image for Word and WPS.
+                    image = image.transpose(Image.Transpose.ROTATE_270)
+                    source = BytesIO()
+                    image.save(source, format="PNG")
+                    source.seek(0)
                 scale = min(94 / image.width, 136 / image.height)
                 width, height = Mm(image.width * scale), Mm(image.height * scale)
-            paragraph.add_run().add_picture(str(path), width=width, height=height)
+            paragraph.add_run().add_picture(source, width=width, height=height)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     doc.save(output)
