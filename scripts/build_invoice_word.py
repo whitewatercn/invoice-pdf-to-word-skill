@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Arrange single-page invoice PDFs two-up on A4 pages in a DOCX."""
+"""Arrange single-page invoice PDFs four-up on portrait A4 pages in a DOCX."""
 
 from __future__ import annotations
 
@@ -11,17 +11,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
+from docx.enum.section import WD_ORIENT
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Mm, Pt
-
-
-DPI = 180
-PAGE_W = round(210 / 25.4 * DPI)
-PAGE_H = round(297 / 25.4 * DPI)
-SAFE_MARGIN = round(7 / 25.4 * DPI)
-CUT_HALF_GAP = round(4 / 25.4 * DPI)
 
 
 def parse_args() -> argparse.Namespace:
@@ -54,57 +51,43 @@ def render_pdf(pdf: Path, target_stem: Path) -> Path:
     raise RuntimeError("Neither sips (macOS) nor pdftoppm is available to render PDFs")
 
 
-def paste_contained(canvas: Image.Image, source: Path, box: tuple[int, int, int, int]) -> None:
-    left, top, right, bottom = box
-    max_w, max_h = right - left, bottom - top
-    with Image.open(source) as opened:
-        image = opened.convert("RGB")
-        scale = min(max_w / image.width, max_h / image.height)
-        size = (round(image.width * scale), round(image.height * scale))
-        resized = image.resize(size, Image.Resampling.LANCZOS)
-    x = left + (max_w - size[0]) // 2
-    y = top + (max_h - size[1]) // 2
-    canvas.paste(resized, (x, y))
-
-
-def make_sheet(top: Path, bottom: Path | None, output: Path) -> None:
-    canvas = Image.new("RGB", (PAGE_W, PAGE_H), "white")
-    mid = PAGE_H // 2
-    paste_contained(canvas, top, (SAFE_MARGIN, SAFE_MARGIN, PAGE_W - SAFE_MARGIN, mid - CUT_HALF_GAP))
-    if bottom:
-        paste_contained(canvas, bottom, (SAFE_MARGIN, mid + CUT_HALF_GAP, PAGE_W - SAFE_MARGIN, PAGE_H - SAFE_MARGIN))
-
-    draw = ImageDraw.Draw(canvas)
-    dash = round(5 / 25.4 * DPI)
-    gap = round(3 / 25.4 * DPI)
-    x = SAFE_MARGIN
-    while x < PAGE_W - SAFE_MARGIN:
-        draw.line((x, mid, min(x + dash, PAGE_W - SAFE_MARGIN), mid), fill=(150, 150, 150), width=2)
-        x += dash + gap
-    canvas.save(output, quality=95)
-
-
-def build_docx(sheets: list[Path], output: Path) -> None:
+def build_docx(images: list[Path], output: Path) -> None:
+    """Keep each invoice individually selectable in a fixed 2 by 2 grid."""
     doc = Document()
     section = doc.sections[0]
+    section.orientation = WD_ORIENT.PORTRAIT
     section.page_width, section.page_height = Mm(210), Mm(297)
-    section.top_margin = section.bottom_margin = Mm(3)
-    section.left_margin = section.right_margin = Mm(3)
-    section.header_distance = section.footer_distance = Mm(0)
+    section.left_margin = section.right_margin = Mm(5)
+    section.top_margin, section.bottom_margin = Mm(6.5), Mm(4)
 
     normal = doc.styles["Normal"]
-    normal.font.name, normal.font.size = "Calibri", Pt(1)
+    normal.font.size = Pt(1)
     normal.paragraph_format.space_before = normal.paragraph_format.space_after = Pt(0)
     normal.paragraph_format.line_spacing = 1
 
-    for index, sheet in enumerate(sheets):
-        paragraph = doc.add_paragraph()
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        paragraph.paragraph_format.space_before = paragraph.paragraph_format.space_after = Pt(0)
-        paragraph.paragraph_format.line_spacing = 1
-        paragraph.add_run().add_picture(str(sheet), width=Mm(204), height=Mm(289))
-        if index < len(sheets) - 1:
+    for start in range(0, len(images), 4):
+        if start:
             doc.add_page_break()
+        table = doc.add_table(rows=2, cols=2)
+        table.autofit = False
+        table._tbl.tblPr.append(parse_xml(
+            f'<w:tblBorders {nsdecls("w")}>'
+            '<w:insideH w:val="dashed" w:sz="4" w:color="BBBBBB"/>'
+            '<w:insideV w:val="dashed" w:sz="4" w:color="BBBBBB"/>'
+            '</w:tblBorders>'
+        ))
+        for row in table.rows:
+            row.height = Mm(142)
+            row.height_rule = WD_ROW_HEIGHT.EXACTLY
+        for index, path in enumerate(images[start:start + 4]):
+            cell = table.cell(*divmod(index, 2))
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            paragraph = cell.paragraphs[0]
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            with Image.open(path) as image:
+                scale = min(94 / image.width, 136 / image.height)
+                width, height = Mm(image.width * scale), Mm(image.height * scale)
+            paragraph.add_run().add_picture(str(path), width=width, height=height)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     doc.save(output)
@@ -126,17 +109,12 @@ def main() -> int:
     work.mkdir(parents=True, exist_ok=True)
     try:
         rendered = [render_pdf(pdf, work / f"invoice-{i:04d}") for i, pdf in enumerate(pdfs, 1)]
-        sheets: list[Path] = []
-        for index in range(0, len(rendered), 2):
-            sheet = work / f"sheet-{index // 2 + 1:04d}.jpg"
-            make_sheet(rendered[index], rendered[index + 1] if index + 1 < len(rendered) else None, sheet)
-            sheets.append(sheet)
-        build_docx(sheets, args.output)
+        build_docx(rendered, args.output)
     finally:
         if temp_context:
             temp_context.cleanup()
 
-    print(f"Created {args.output} from {len(pdfs)} PDFs in {math.ceil(len(pdfs) / 2)} pages")
+    print(f"Created {args.output} from {len(pdfs)} PDFs in {math.ceil(len(pdfs) / 4)} pages")
     return 0
 
 

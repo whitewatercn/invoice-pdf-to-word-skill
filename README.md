@@ -1,24 +1,27 @@
-使用方法
+# 发票 PDF 转 Word
 
-在codex安装
+默认使用 **A4 竖版，每页 4 张发票**。按两行两列排版，发票正向显示，页中带浅灰色十字裁切虚线。每张发票都可在 Word 中单独选中。
 
+例如，11 张发票生成 3 页，前两页各 4 张，末页 3 张，右下角留空。
+
+## 在 Codex 中安装
+
+```text
+安装 skill https://github.com/whitewatercn/invoice-pdf-to-word-skill
 ```
-安装skill https://github.com/whitewatercn/invoice-pdf-to-word-skill
+
+## 在 Codex 中使用
+
+```text
+$invoice-pdf-to-word 将发票文件夹里的所有发票整理成 Word
 ```
 
-在codex使用
+## 命令行使用
+
+安装 Pillow、python-docx 和 Poppler（提供 pdftoppm）。macOS 优先使用系统自带的 sips。
+
+```bash
+python scripts/build_invoice_word.py --source ./invoices --output ./发票打印版.docx
 ```
-/invoice-pdf-to-word-skill 整理xx文件夹下的所有发票到word里
-```
 
-
-# 效果
-原始文件发票pdf
-
-<img width="718" height="512" alt="image" src="https://github.com/user-attachments/assets/b32340f7-6989-431f-9359-b1a53c8cdc2a" />
-
-
-输出word
-
-
-<img width="1920" height="1050" alt="image" src="https://github.com/user-attachments/assets/77fbc81a-c62b-4aee-87ad-ac276d1fd324" />
+脚本按文件名排序，每个 .pdf 文件只读取首页。请先将合并文件中的每张发票单独保存为一个单页 PDF。
